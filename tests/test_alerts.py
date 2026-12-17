@@ -56,7 +56,7 @@ def test_alias_rules(loaded):
     assert [r["alias"] for r in db.rows(loaded, "SELECT alias FROM payer_aliases")] == ["joe@okhdfc"]   # first payer id only, not 'to' or remarks
     payments.learn_aliases(loaded, b, "from joe@okhdfc")                                                 # taken by another debtor: not reassigned
     assert db.row(loaded, "SELECT debtor_id FROM payer_aliases")["debtor_id"] == a
-    assert db.row(loaded, "SELECT COUNT(*) n FROM audit_log WHERE action='payer_alias_conflict'")["n"] == 1
+    assert db.row(loaded, "SELECT COUNT(*) n FROM audit_log WHERE event='payer_alias_conflict'")["n"] == 1
     assert payments.alias_debtor(loaded, "credited. note joe@okhdfc.fake") is None                       # substring in a remark is not a match
 
 
