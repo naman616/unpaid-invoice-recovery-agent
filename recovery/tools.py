@@ -16,9 +16,8 @@ MESSAGE_KINDS = ("reminder", "firm_followup", "payment_plan", "settlement_offer"
 PLACEHOLDERS = {"debtor_name", "creditor_name", "today", "invoice_table", "overdue_total", "total_outstanding",
                 "oldest_invoice_no", "days_overdue", "msmed_interest_line", "promised_amount", "promised_date",
                 "plan_schedule", "broken_promise_line"}
-LITERALS = [r"(₹|\brs\.?|\binr\b)\s*\d", r"\b\d{1,3}(,\d{2,3})+\b", r"\b\d{5,}\b", r"\b\d{4}-\d{2}-\d{2}\b",
-            r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b",
-            r"\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b"]
+# Allow-list: outside {{placeholders}} the model may not write any digit or amount word.
+LITERALS = [r"\d", r"[₹]", r"\b(rs|inr|rupees?|lakhs?|lacs?|crores?|thousand|hundred)\b"]
 SENSITIVE = re.compile(r"discount|settle|waive|waiver|write.?off|haircut|concession|reduc", re.I)
 
 
@@ -202,7 +201,10 @@ def log_promise(ctx, amount_rupees, promised_date, source_comm_id=None):
     cap = ctx.view().undisputed_outstanding
     if amt <= 0:
         raise ToolError("amount must be positive")
-    pid = actions.log_promise(ctx.conn, ctx.case_id, ctx.debtor_id, min(amt, cap), when, source_comm_id)
+    try:
+        pid = actions.log_promise(ctx.conn, ctx.case_id, ctx.debtor_id, min(amt, cap), when, source_comm_id)
+    except ValueError as e:
+        raise ToolError(str(e))
     ctx.run["followup_set"] = True
     return {"promise_id": pid, "amount_inr": inr(min(amt, cap)), "date": when.isoformat(), "capped_to_outstanding": amt > cap}
 

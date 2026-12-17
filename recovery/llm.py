@@ -288,7 +288,7 @@ _BODY = {
                  "{{invoice_table}}\n\nTotal overdue: {{overdue_total}}.\n\nPlease arrange payment, or tell us the date you expect to pay. "
                  "If you have already paid, please send us the payment reference so we can match it.\n\nRegards,\n{{creditor_name}}"),
     "firm_followup": ("Dear {{debtor_name}},\n\nWe wrote to you earlier about overdue invoices and have not received payment.\n\n{{broken_promise_line}}"
-                      "{{invoice_table}}\n\nTotal overdue: {{overdue_total}}.{{msmed_interest_line}}\n\nPlease pay in full within 7 days or call us "
+                      "{{invoice_table}}\n\nTotal overdue: {{overdue_total}}.{{msmed_interest_line}}\n\nPlease pay in full within seven days or call us "
                       "to agree a dated plan. Otherwise we will have to consider further steps.\n\nRegards,\n{{creditor_name}}"),
     "payment_plan": ("Dear {{debtor_name}},\n\nThank you for telling us about the delay. To help, we can accept payment of the overdue amount "
                      "({{overdue_total}}) in instalments:\n\n{{plan_schedule}}\n\nPlease confirm by reply. Missing a date will end this arrangement.\n\n"

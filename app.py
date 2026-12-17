@@ -24,6 +24,12 @@ today = db.today(conn)
 SIM = db.get_setting(conn, "today") is not None
 
 
+def esc(s) -> str:
+    """Untrusted text shown through st.markdown: neutralise markdown and HTML control characters."""
+    import re
+    return re.sub(r"([\\`*_{}\[\]()#+!|<>~$-])", r"\\\1", str(s))
+
+
 def flash(msg, kind="success"):
     st.session_state["flash"] = (kind, msg)
 
@@ -31,7 +37,7 @@ def flash(msg, kind="success"):
 def show_flash():
     if "flash" in st.session_state:
         kind, msg = st.session_state.pop("flash")
-        getattr(st, kind)(msg)
+        getattr(st, kind)(esc(msg))
 
 
 def debtors():
@@ -90,7 +96,7 @@ if page == "Overview":
     st.subheader(f"Open tasks ({len(tasks)})")
     for t in tasks:
         a, b = st.columns([6, 1])
-        a.markdown(f"**{t['debtor']}** · {t['kind'].replace('_', ' ')} · {t['note']}")
+        a.markdown(f"**{esc(t['debtor'])}** · {esc(t['kind'].replace('_', ' '))} · {esc(t['note'])}")
         if b.button("Done", key=f"task{t['id']}"):
             actions.complete_task(conn, t["id"]); st.rerun()
     if st.button("Run today's check now"):
@@ -108,7 +114,8 @@ elif page == "Approval queue":
         with st.expander(f"{m['debtor']} · {m['kind'].replace('_', ' ')} · {m['subject']}", expanded=True):
             if m["sensitive"]:
                 st.warning("Sensitive: legal notice, discount or settlement language. Draft for professional review.")
-            st.markdown(f"**Why the agent chose this**\n\n{m['reasoning'] or '(none recorded)'}")
+            st.markdown("**Why the agent chose this**")
+            st.text(m['reasoning'] or '(none recorded)')
             subj = st.text_input("Subject", m["subject"], key=f"s{m['id']}")
             body = st.text_area("Message", m["body"], height=320, key=f"b{m['id']}")
             c = st.columns([1, 1, 3, 1])
@@ -174,7 +181,7 @@ elif page == "Case":
              "MSMED": i.msmed_status, "Interest": inr(i.interest), "Disputed": "yes" if i.disputed else ""} for i in v.invoices])
         with st.expander("How each due date and MSMED status was decided"):
             for i in v.invoices:
-                st.markdown(f"**{i.invoice_no}**: due {fmt_date(i.due_date)} ({i.due_basis}). MSMED {i.msmed_status}: {'; '.join(i.msmed_reasons)}")
+                st.markdown(esc(f"{i.invoice_no}: due {fmt_date(i.due_date)} ({i.due_basis}). MSMED {i.msmed_status}: {'; '.join(i.msmed_reasons)}"))
         st.caption("Legal and interest figures are drafts for professional review.")
     with tabs[2]:
         for r in db.rows(conn, "SELECT * FROM communications WHERE debtor_id=? ORDER BY id DESC", (did,)):

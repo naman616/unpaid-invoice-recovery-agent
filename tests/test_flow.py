@@ -222,3 +222,22 @@ def test_bad_promise_amounts_are_not_trusted(loaded):
         replies.process_reply(loaded, did, "we will pay in 5 days", llm=Fake())
         p = db.row(loaded, "SELECT amount FROM promises WHERE debtor_id=? AND status='pending'", (did,))
         assert p is None or 0 < p["amount"] <= engine.load_view(loaded, did).total_outstanding
+
+
+def test_no_digits_or_amount_words_in_model_text(loaded):
+    did = debtor_id(loaded, "Bharat")
+    ctx = ToolContext(loaded, db.open_case(loaded, did, db.today(loaded)))
+    for body in ["pay in 7 days", "owe four lakh", "pay five thousand", "twenty five crore", "send ₹ now", "rupees due"]:
+        assert "placeholders" in ctx.execute("draft_message", {"kind": "reminder", "subject": "s", "body": body})["error"], body
+
+
+def test_promise_revision_limit_and_lapsed_promise(loaded, llm):
+    from datetime import date
+    did = debtor_id(loaded, "Bharat")
+    cid = db.open_case(loaded, did, db.today(loaded))
+    t = db.today(loaded)
+    for k in range(3):
+        actions.log_promise(loaded, cid, did, 100000, t + timedelta(days=5 + k))
+    with pytest.raises(ValueError):  # a third revision goes to a human
+        actions.log_promise(loaded, cid, did, 100000, t + timedelta(days=9))
+    assert db.row(loaded, "SELECT COUNT(*) n FROM promises WHERE status='superseded'")["n"] == 2

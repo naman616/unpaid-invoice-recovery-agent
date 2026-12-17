@@ -27,6 +27,11 @@ def log_promise(conn, case_id, debtor_id, amount: int, when: date, source_comm_i
     now = db.today(conn)
     if when < now:
         raise ValueError("promise date is in the past")
+    if db.row(conn, "SELECT COUNT(*) n FROM promises WHERE debtor_id=? AND status='superseded'", (debtor_id,))["n"] >= 2:
+        raise ValueError("debtor has already revised a promise twice; a human must decide")
+    # a replaced promise whose date has already passed counts as broken, not erased
+    db.execute(conn, "UPDATE promises SET status='broken', resolved_on=? WHERE debtor_id=? AND status='pending' AND promised_date<?",
+               (now.isoformat(), debtor_id, now.isoformat()))
     db.execute(conn, "UPDATE promises SET status='superseded', resolved_on=? WHERE debtor_id=? AND status='pending'",
                (now.isoformat(), debtor_id))
     pid = db.execute(conn, "INSERT INTO promises(case_id,debtor_id,amount,promised_date,created_on,source_comm_id,note) VALUES(?,?,?,?,?,?,?)",

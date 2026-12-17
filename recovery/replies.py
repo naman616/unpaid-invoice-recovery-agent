@@ -85,7 +85,11 @@ def process_reply(conn, debtor_id, text, channel="email", llm=None) -> dict:
             effect = "Promise date unusable; sent to human review."
         else:
             amt = amt or view.undisputed_overdue or cap
-            actions.log_promise(conn, case_id, debtor_id, amt, when, comm_id, "amount assumed: full overdue" if assumed else "", "agent")
+            try:
+                actions.log_promise(conn, case_id, debtor_id, amt, when, comm_id, "amount assumed: full overdue" if assumed else "", "agent")
+            except ValueError as e:
+                actions.escalate_to_human(conn, case_id, f"Promise not logged: {e}", "agent")
+                return {"classification": label, "injection_suspected": False, "effect": f"Promise not logged ({e}); sent to human review.", "case_id": case_id}
             effect = f"Promise logged: {inr(amt)} by {when:%d %b %Y}" + (" (amount not stated; assumed full overdue)" if assumed else "") + ". Case will be checked the day after."
     elif label == "request_for_time":
         result = agent.run_case(conn, case_id, "reply:request_for_time", llm)
