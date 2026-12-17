@@ -23,15 +23,25 @@ def escalate_to_human(conn, case_id, reason, actor="agent"):
     return tid
 
 
+def judge_promise(conn, p, today: date) -> tuple[str, int]:
+    """Kept / partial / broken for a promise whose date has passed: money received from logging until the promised date."""
+    got = db.row(conn, "SELECT COALESCE(SUM(amount),0) s FROM receipts WHERE debtor_id=? AND date>=? AND date<=?",
+                 (p["debtor_id"], p["created_on"], p["promised_date"]))["s"]
+    status = "kept" if got >= p["amount"] else ("partial" if got > 0 else "broken")
+    db.execute(conn, "UPDATE promises SET status=?, resolved_on=?, received=? WHERE id=?", (status, today.isoformat(), got, p["id"]))
+    return status, got
+
+
 def log_promise(conn, case_id, debtor_id, amount: int, when: date, source_comm_id=None, note="", actor="agent"):
     now = db.today(conn)
     if when < now:
         raise ValueError("promise date is in the past")
     if db.row(conn, "SELECT COUNT(*) n FROM promises WHERE debtor_id=? AND status='superseded'", (debtor_id,))["n"] >= 2:
         raise ValueError("debtor has already revised a promise twice; a human must decide")
-    # a replaced promise whose date has already passed counts as broken, not erased
-    db.execute(conn, "UPDATE promises SET status='broken', resolved_on=? WHERE debtor_id=? AND status='pending' AND promised_date<?",
-               (now.isoformat(), debtor_id, now.isoformat()))
+    # a replaced promise whose date has already passed is judged on the money received, not erased
+    for old in db.rows(conn, "SELECT * FROM promises WHERE debtor_id=? AND status='pending' AND promised_date<?", (debtor_id, now.isoformat())):
+        status, got = judge_promise(conn, old, now)
+        db.audit(conn, "promise_checked", {"promise_id": old["id"], "result": status, "received": got, "when": "on replacement"}, case_id, debtor_id, actor)
     db.execute(conn, "UPDATE promises SET status='superseded', resolved_on=? WHERE debtor_id=? AND status='pending'",
                (now.isoformat(), debtor_id))
     pid = db.execute(conn, "INSERT INTO promises(case_id,debtor_id,amount,promised_date,created_on,source_comm_id,note) VALUES(?,?,?,?,?,?,?)",

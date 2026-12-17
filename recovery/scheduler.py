@@ -24,10 +24,7 @@ def check_promises(conn, today) -> list:
         due = engine.D(p["promised_date"])
         if today <= due:
             continue
-        got = db.row(conn, "SELECT COALESCE(SUM(amount),0) s FROM receipts WHERE debtor_id=? AND date>=? AND date<=?",
-                     (p["debtor_id"], p["created_on"], due.isoformat()))["s"]
-        status = "kept" if got >= p["amount"] else ("partial" if got > 0 else "broken")
-        db.execute(conn, "UPDATE promises SET status=?, resolved_on=?, received=? WHERE id=?", (status, today.isoformat(), got, p["id"]))
+        status, got = actions.judge_promise(conn, p, today)
         db.audit(conn, "promise_checked", {"promise_id": p["id"], "promised": inr(p["amount"]), "received": inr(got), "result": status},
                  p["case_id"], p["debtor_id"], "scheduler")
         c = db.get_case(conn, p["debtor_id"])

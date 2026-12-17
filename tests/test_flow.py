@@ -241,3 +241,16 @@ def test_promise_revision_limit_and_lapsed_promise(loaded, llm):
     with pytest.raises(ValueError):  # a third revision goes to a human
         actions.log_promise(loaded, cid, did, 100000, t + timedelta(days=9))
     assert db.row(loaded, "SELECT COUNT(*) n FROM promises WHERE status='superseded'")["n"] == 2
+
+
+def test_replacing_a_lapsed_promise_checks_receipts_first(loaded):
+    import pandas as pd
+    did = debtor_id(loaded, "Bharat")
+    cid = db.open_case(loaded, did, db.today(loaded))
+    t = db.today(loaded)
+    pid = db.execute(loaded, "INSERT INTO promises(case_id,debtor_id,amount,promised_date,created_on) VALUES(?,?,?,?,?)",
+                     (cid, did, 100000, (t - timedelta(days=2)).isoformat(), (t - timedelta(days=9)).isoformat()))
+    importer.import_tables(loaded, {"receipts": pd.DataFrame([{"debtor": "Bharat Auto Components Pvt Ltd",
+        "date": (t - timedelta(days=4)).isoformat(), "amount": 1000, "ref": "P1"}])})
+    actions.log_promise(loaded, cid, did, 100000, t + timedelta(days=3))
+    assert db.row(loaded, "SELECT status FROM promises WHERE id=?", (pid,))["status"] == "kept"
