@@ -10,7 +10,7 @@ from datetime import timedelta
 
 import pandas as pd
 
-from . import actions, config, db, engine, importer
+from . import actions, alerts, config, db, engine, importer
 from .money import inr, to_paise
 
 STOP = {"PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "CO", "COMPANY", "AND", "THE", "OF", "MS", "INDIA", "NEFT", "RTGS", "IMPS", "UPI", "CR", "BY", "TO", "FROM"}
@@ -93,11 +93,28 @@ def amount_fit(view: engine.DebtorView, amount: int, promise_amounts=()) -> tupl
     return None
 
 
+def learn_aliases(conn, debtor_id, narration):
+    """After a person confirms a payment, remember how this payer shows up (UPI id / payer name), so the next payment
+    from them, say the owner's personal UPI paying the company's bill, matches on its own."""
+    for a in alerts.vpas_in(narration) + [x.lower() for x in [alerts.payer_of(narration)] if x]:
+        if len(a) >= 5:
+            db.execute(conn, "INSERT INTO payer_aliases VALUES(?,?) ON CONFLICT(alias) DO UPDATE SET debtor_id=excluded.debtor_id", (a, debtor_id))
+
+
+def alias_debtor(conn, narration: str):
+    low = narration.lower()
+    ids = {r["debtor_id"] for r in db.rows(conn, "SELECT * FROM payer_aliases") if r["alias"] in low}
+    return db.row(conn, "SELECT * FROM debtors WHERE id=?", (ids.pop(),)) if len(ids) == 1 else None
+
+
 def match_txn(conn, txn: dict) -> dict:
     cands = []
+    known = alias_debtor(conn, txn["narration"])
+    if known:
+        cands.append((1.0, 2, known))               # a payer we have seen and a person confirmed before
     for d in db.rows(conn, "SELECT * FROM debtors"):
         score, hit = name_score(d["name"], txn["narration"])
-        if score >= 0.5 and hit >= 1:
+        if score >= 0.5 and hit >= 1 and not known:
             cands.append((score, hit, d))
     cands.sort(key=lambda x: (-x[0], -x[1]))
     promises = {}
@@ -151,6 +168,8 @@ def apply_match(conn, txn_id, debtor_id, invoice_nos=None, user="system") -> int
                                                                   "ref": ref, "mode": "bank", "invoice_nos": allocs}])}, source="bank")
         rid, reason = db.row(conn, "SELECT id FROM receipts WHERE debtor_id=? AND ref=?", (debtor_id, ref))["id"], t["reason"]
     db.execute(conn, "UPDATE bank_txns SET status='matched', debtor_id=?, receipt_id=?, reason=? WHERE id=?", (debtor_id, rid, reason, txn_id))
+    if user != "system":
+        learn_aliases(conn, debtor_id, t["narration"])
     for task in db.rows(conn, "SELECT id FROM tasks WHERE debtor_id=? AND kind='verify_payment' AND status='open'", (debtor_id,)):
         actions.complete_task(conn, task["id"], "system")
     db.audit(conn, "payment_matched", {"txn_id": txn_id, "amount": inr(t["amount"]), "receipt_id": rid, "by": user, "reason": reason}, None, debtor_id, user)
@@ -162,9 +181,14 @@ def ingest(conn, txns: list[dict]) -> dict:
     stats = {"new": 0, "duplicate": 0, "auto": 0, "suggested": 0, "unmatched": 0}
     for t in txns:
         h = hashlib.md5(f"{t['date']}|{t['amount']}|{t['ref']}|{t['narration'][:60]}".encode()).hexdigest()
-        if db.row(conn, "SELECT 1 FROM bank_txns WHERE hash=?", (h,)):
-            stats["duplicate"] += 1; continue
+        rrns = re.findall(r"\b\d{12}\b", f"{t['ref']} {t['narration']}")
+        if db.row(conn, "SELECT 1 FROM bank_txns WHERE hash=?", (h,)) or any(
+                db.row(conn, "SELECT 1 FROM bank_txns WHERE amount=? AND (ref=? OR narration LIKE ?)", (t["amount"], r, f"%{r}%")) for r in rrns):
+            stats["duplicate"] += 1; continue          # same hash, or the same UPI reference seen in an alert and a statement
         m = match_txn(conn, t)
+        if m["status"] == "auto" and db.row(conn, "SELECT 1 FROM bank_txns WHERE status='matched' AND debtor_id=? AND amount=? AND ABS(julianday(date)-julianday(?))<=1",
+                                            (m["debtor_id"], t["amount"], t["date"].isoformat())):
+            m = {**m, "status": "suggested", "confidence": "medium", "reason": "same debtor, same amount, same day as a payment already recorded: possible duplicate"}
         tid = db.execute(conn, "INSERT INTO bank_txns(hash,date,amount,narration,ref,status,debtor_id,confidence,reason,created_on) VALUES(?,?,?,?,?,?,?,?,?,?)",
                          (h, t["date"].isoformat(), t["amount"], t["narration"], t["ref"], "suggested" if m["status"] == "auto" else m["status"],
                           m["debtor_id"], m["confidence"], m["reason"], db.today(conn).isoformat()))

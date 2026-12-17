@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS audit_log(
 CREATE TABLE IF NOT EXISTS bank_txns(
   id INTEGER PRIMARY KEY, hash TEXT UNIQUE, date TEXT, amount INTEGER, narration TEXT, ref TEXT,
   status TEXT, debtor_id INTEGER, invoice_nos TEXT, receipt_id INTEGER, confidence TEXT, reason TEXT, created_on TEXT);
+CREATE TABLE IF NOT EXISTS payer_aliases(alias TEXT PRIMARY KEY, debtor_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_log(id INTEGER PRIMARY KEY, ts TEXT, source TEXT, ok INTEGER, detail TEXT);
 CREATE TABLE IF NOT EXISTS inbound_seen(msg_id TEXT PRIMARY KEY, ts TEXT);
 CREATE TABLE IF NOT EXISTS unmatched_inbox(

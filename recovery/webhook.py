@@ -9,7 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config, db, inbound
+from . import alerts, config, db, inbound, payments
 from .llm import get_llm
 
 
@@ -29,9 +29,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, q.get("hub.challenge", [""])[0])
         self._reply(403, "forbidden")
 
+    def _alert(self, body: bytes):
+        """Phone SMS / notification forwarder: POST {"text": "..."} with header X-Alert-Token. The text is parsed as a payment alert."""
+        tok = self.headers.get("X-Alert-Token") or ""
+        if not config.ALERT_WEBHOOK_TOKEN or not hmac.compare_digest(tok, config.ALERT_WEBHOOK_TOKEN):
+            return self._reply(403, "bad token")
+        try:
+            conn = db.connect()
+            a = alerts.parse_alert(str(json.loads(body).get("text", "")), db.today(conn))
+            res = payments.ingest(conn, [a]) if a else "not a credit alert"
+        except Exception as e:
+            db.audit(db.connect(), "webhook_error", {"error": str(e)[:300]}, actor="system")
+            return self._reply(400, "bad request")
+        self._reply(200, json.dumps(res))
+
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(min(n, 1_000_000))
+        if urlparse(self.path).path == "/alert":
+            return self._alert(body)
         if not valid_signature(body, self.headers.get("X-Hub-Signature-256"), config.WHATSAPP_APP_SECRET):
             return self._reply(403, "bad signature")
         try:
@@ -46,6 +62,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def start_in_thread(port: int | None = None) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port or config.WHATSAPP_PORT), Handler)
+    srv = ThreadingHTTPServer((config.WEBHOOK_HOST, port or config.WHATSAPP_PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

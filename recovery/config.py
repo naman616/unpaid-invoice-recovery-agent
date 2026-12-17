@@ -54,6 +54,9 @@ WHATSAPP_PORT = int(os.getenv("WHATSAPP_PORT", "8502"))
 IMAP_HOST = os.getenv("IMAP_HOST", "")
 IMAP_USER = os.getenv("IMAP_USER", "")
 IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "")
+PAYMENT_ALERT_DOMAINS = _list("PAYMENT_ALERT_DOMAINS")   # e.g. hdfcbank.net,icicibank.com,phonepe.com : mail from these is read as payment alerts
+ALERT_WEBHOOK_TOKEN = os.getenv("ALERT_WEBHOOK_TOKEN", "")     # secret for the phone SMS/notification forwarder
+WEBHOOK_HOST = os.getenv("WEBHOOK_HOST", "127.0.0.1")
 IMAP_FOLDER = os.getenv("IMAP_FOLDER", "INBOX")
 IMAP_AUTHSERV_ID = _list("IMAP_AUTHSERV_ID")  # your mail server's id in Authentication-Results, e.g. mx.google.com
 AUTO_APPLY_PAYMENTS = os.getenv("AUTO_APPLY_PAYMENTS", "1") == "1"

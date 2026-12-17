@@ -9,10 +9,13 @@ import hashlib
 import imaplib
 import re
 from datetime import datetime
-from email.utils import getaddresses, parseaddr
+from email.utils import getaddresses, parsedate_to_datetime, parseaddr
 
-from . import config, db, replies
+from . import alerts, config, db, payments, replies
 from .channels import wa_number
+
+
+RELEVANT = re.compile(r"invoice|inv[-/ ]?\d|payment|paid|pay\b|dues?\b|outstanding|cheque|neft|rtgs|upi|credit note|dispute", re.I)
 
 
 def _seen(conn, msg_id: str) -> bool:
@@ -140,7 +143,23 @@ def process_email_bytes(conn, raw: bytes, llm=None) -> dict:
     own = {(config.IMAP_USER or "").lower(), (db.creditor(conn)["email"] or "").lower()} - {""}
     if sender in own or (msg["Auto-Submitted"] or "no").lower() != "no" or (msg["Precedence"] or "").lower() in ("bulk", "auto_reply", "junk"):
         return {"skipped": "auto-generated or own mail"}
-    return handle_inbound(conn, "email", sender, clean_email_body(msg), llm, suspicious=not trusted_sender(msg))
+    dom = sender.rsplit("@", 1)[-1]
+    if dom in config.PAYMENT_ALERT_DOMAINS:                      # bank / UPI app alerts: read as payments, not as debtor replies
+        if not trusted_sender(msg):
+            db.audit(conn, "payment_alert_untrusted", {"sender": sender}, actor="system")
+            return {"skipped": "payment alert failed the sender check"}
+        part = msg.get_body(preferencelist=("plain", "html"))
+        text = re.sub(r"<[^>]+>", " ", part.get_content()) if part else ""
+        try:
+            sent = parsedate_to_datetime(msg["Date"]).date()
+        except Exception:
+            sent = db.today(conn)
+        a = alerts.parse_alert(text, sent)
+        return {"payment_alert": payments.ingest(conn, [a])} if a else {"skipped": "bank mail that is not a credit"}
+    body = clean_email_body(msg)
+    if not find_debtor(conn, "email", sender) and not RELEVANT.search(body):
+        return {"skipped": "unrelated mail"}                       # the whole mailbox is scanned; only money-related mail is kept
+    return handle_inbound(conn, "email", sender, body, llm, suspicious=not trusted_sender(msg))
 
 
 def poll_imap(conn, llm=None, client=None) -> list[str]:
@@ -159,7 +178,7 @@ def poll_imap(conn, llm=None, client=None) -> list[str]:
             _, parts = M.fetch(num, "(BODY.PEEK[])")
             r = process_email_bytes(conn, parts[0][1], llm)
             M.store(num, "+FLAGS", "\\Seen")
-            out.append(f"mail: {r.get('classification') or r.get('skipped') or ('unknown sender' if not r.get('matched') else '')}")
+            out.append("mail: " + str(r.get("classification") or ("payment alert " + str(r["payment_alert"]) if r.get("payment_alert") else r.get("skipped")) or "unknown sender"))
     finally:
         try:
             M.logout()

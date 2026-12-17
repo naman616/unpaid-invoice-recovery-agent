@@ -45,9 +45,9 @@ def cycle(conn, llm=None, connectors=None) -> dict:
 
 def main():
     conn = db.connect()
-    if config.WHATSAPP_BACKEND == "cloud":
+    if config.WHATSAPP_BACKEND == "cloud" or config.ALERT_WEBHOOK_TOKEN:
         webhook.start_in_thread()
-        print(f"WhatsApp webhook listening on 127.0.0.1:{config.WHATSAPP_PORT}")
+        print(f"Webhook listening on {config.WEBHOOK_HOST}:{config.WHATSAPP_PORT} (/ for WhatsApp, /alert for phone payment alerts)")
     print(f"Worker started. Pass every {config.WORKER_INTERVAL_MIN:g} min. Connectors: {config.CONNECTORS or 'none'}")
     while True:
         print(datetime.now().strftime("%H:%M:%S"), cycle(conn))

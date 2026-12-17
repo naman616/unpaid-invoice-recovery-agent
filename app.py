@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from recovery import actions, agent, approvals, config, db, engine, importer, inbound, legal, payments, replies, sample_data, scheduler, sync
+from recovery import actions, alerts, agent, approvals, config, db, engine, importer, inbound, legal, payments, replies, sample_data, scheduler, sync
 import worker
 from recovery.llm import get_llm, llm_status
 from recovery.money import fmt_date, inr
@@ -282,6 +282,11 @@ elif page == "Automation":
             flash(f"Statement imported: {payments.import_statement(conn, up, up.name)}")
         except Exception as e:
             flash(f"Could not read the statement: {e}", "error")
+        st.rerun()
+    pasted = st.text_area("Or paste payment alerts (GPay / PhonePe / bank SMS or email text, one per line)", height=90, key="alerts_in")
+    if pasted.strip() and st.button("Read alerts"):
+        found = [a for a in (alerts.parse_alert(x, db.today(conn)) for x in pasted.splitlines()) if a]
+        flash(f"{len(found)} payment alert(s) read: {payments.ingest(conn, found)}" if found else "No money-received alerts found in that text.")
         st.rerun()
     st.caption("Money is applied automatically only when the debtor name and an exact invoice amount both match. Anything else waits for you below.")
     todo = db.rows(conn, "SELECT t.*, d.name debtor FROM bank_txns t LEFT JOIN debtors d ON d.id=t.debtor_id WHERE t.status IN ('suggested','unmatched') ORDER BY t.id DESC")
