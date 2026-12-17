@@ -26,7 +26,7 @@ A chatbot answers questions. An **agent** does a job. It looks at the situation,
 Here is how a single case runs:
 
 1. **Look.** The agent opens a case for a customer with overdue invoices and gathers facts using its tools: invoices, payments, past messages, promises, the Udyam and MSMED details.
-2. **Think.** An AI model (Gemini or Claude, your choice, or a built-in offline mode) reads those facts and decides: gentle reminder, firm reminder, wait, hand to a human, or escalate.
+2. **Think.** An AI model (Gemini or Anthropic, your choice, or a built-in offline mode) reads those facts and decides: gentle reminder, firm reminder, wait, hand to a human, or escalate.
 3. **Draft.** It writes the message. The AI writes the words. **Python fills in every rupee amount, date and interest figure**, so a message can never contain an invented number.
 4. **Ask.** The draft goes to your Approval queue with the agent's reasoning beside it.
 5. **Remember.** After you approve and it goes out, the agent tracks replies and promises, and acts again when the date passes.
