@@ -8,7 +8,7 @@ import json
 import re
 from datetime import timedelta
 
-from . import actions, db, engine, legal, memory
+from . import actions, channels, config, db, engine, legal, memory
 from .dates import parse_date_text
 from .money import fmt_date, inr, to_paise
 
@@ -159,8 +159,9 @@ def draft_message(ctx, kind, subject, body, reasoning="", include_interest=False
         raise ToolError(f"kind must be one of {MESSAGE_KINDS}; legal notices use draft_legal_notice")
     v = ctx.view()
     _frozen_check(ctx, v)
-    if not db.row(ctx.conn, "SELECT email FROM debtors WHERE id=?", (ctx.debtor_id,))["email"]:
-        raise ToolError("debtor has no email address; create a call task instead")
+    deb = db.row(ctx.conn, "SELECT email, phone FROM debtors WHERE id=?", (ctx.debtor_id,))
+    if not deb["email"] and not ("whatsapp" in config.OUTBOUND_CHANNELS and channels.wa_number(deb["phone"])):
+        raise ToolError("debtor has no email address or WhatsApp number; create a call task instead")
     used = set(re.findall(r"\{\{(\w+)\}\}", body + subject))
     if used - PLACEHOLDERS:
         raise ToolError(f"unknown placeholders {sorted(used - PLACEHOLDERS)}; allowed: {sorted(PLACEHOLDERS)}")

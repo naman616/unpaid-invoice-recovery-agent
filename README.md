@@ -62,6 +62,26 @@ Interest under Sections 15 and 16 is switched on only for eligible micro/small s
 
 **Important:** the starting bank-rate rows are *not verified*. Check them against RBI notifications and tick "verified". All legal output (notices, the MSME Facilitation Council case file) is a **draft for a professional to review**. Read `LEGAL_ASSUMPTIONS.md`.
 
+## Automatic mode (no manual uploads)
+
+Run the dashboard and the background worker together:
+
+```
+python run.py --worker
+```
+
+(or run `python worker.py` in a second terminal). Every 15 minutes the worker:
+
+1. **Pulls your accounting data**: set `CONNECTORS=` in `.env` to `tally`, `zoho` and/or `folder`. `folder` reads any Excel/CSV export you drop in `data/inbox/`, so it works with Busy, Vyapar, Marg and others.
+2. **Matches bank payments**: drop bank statements (CSV or Excel) in `data/inbox/bank/` or upload them on the **Automation** page. A payment is applied automatically only when the customer name **and** an exact invoice amount both match. Everything else waits for you to confirm on the Automation page. If the same payment later appears in your accounting software, it is not counted twice.
+3. **Reads replies**: email through IMAP (`IMAP_*` in `.env`) and WhatsApp through a webhook (`WHATSAPP_*`). Replies from unknown senders are listed, not acted on.
+4. **Runs the agent** and drafts messages into the Approval queue.
+5. **Emails you a short summary** (counts only) when something needs approval.
+
+Approved messages go out by the channels in `OUTBOUND_CHANNELS` (`email`, `whatsapp`). The worker never sends a customer message on its own.
+
+What you must set up yourself: Tally's XML port (F12 > Advanced), a Zoho OAuth refresh token, an email account for IMAP/SMTP, and a WhatsApp Business account with an approved template. WhatsApp's webhook needs a public HTTPS address (use a tunnel such as cloudflared or ngrok pointing to port 8502). The Tally and Zoho connectors were built to the vendors' documented formats and tested on sample data only, so run a first sync and check the numbers against your books.
+
 ## Safety rules built into the code
 
 - Nothing is sent without your approval (the sender refuses unapproved messages).

@@ -95,7 +95,7 @@ def _opt_int(v):
     return int(float(s)) if s else None
 
 
-def import_tables(conn, tables: dict[str, pd.DataFrame]) -> Report:
+def import_tables(conn, tables: dict[str, pd.DataFrame], source: str | None = None) -> Report:
     rep = Report()
     for i, r in tables.get("debtors", pd.DataFrame()).iterrows():
         try:
@@ -149,8 +149,8 @@ def import_tables(conn, tables: dict[str, pd.DataFrame]) -> Report:
                 db.execute(conn, "UPDATE receipts SET date=?,amount=?,mode=?,notes=? WHERE debtor_id=? AND ref=?",
                            (dt.isoformat(), amt, clean_text(r.get("mode"), 30), clean_text(r.get("notes")), did, ref))
             else:
-                db.execute(conn, "INSERT INTO receipts(ref,debtor_id,date,amount,mode,notes) VALUES(?,?,?,?,?,?)",
-                           (ref, did, dt.isoformat(), amt, clean_text(r.get("mode"), 30), clean_text(r.get("notes"))))
+                db.execute(conn, "INSERT INTO receipts(ref,debtor_id,date,amount,mode,notes,source) VALUES(?,?,?,?,?,?,?)",
+                           (ref, did, dt.isoformat(), amt, clean_text(r.get("mode"), 30), clean_text(r.get("notes")), source))
             rid = db.row(conn, "SELECT id FROM receipts WHERE debtor_id=? AND ref=?", (did, ref))["id"]
             for iid, a in allocs:
                 db.execute(conn, "INSERT INTO receipt_alloc VALUES(?,?,?)", (rid, iid, a))

@@ -24,3 +24,38 @@ MAX_STEPS_PER_CASE = int(os.getenv("MAX_STEPS_PER_CASE", "80"))
 MAX_COST_USD_PER_CASE = float(os.getenv("MAX_COST_USD_PER_CASE", "0.50"))
 EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "mock").lower()
 DEFAULT_CREDIT_DAYS = 30  # used only when an invoice has no terms and no MSMED rule applies
+
+
+# ---- automation (all optional; see .env.example) ----
+def _list(name, default=""):
+    return [x.strip().lower() for x in os.getenv(name, default).split(",") if x.strip()]
+
+
+CONNECTORS = _list("CONNECTORS")                       # folder, tally, zoho
+INBOX_DIR = os.getenv("INBOX_DIR", str(ROOT / "data" / "inbox"))
+TALLY_URL = os.getenv("TALLY_URL", "http://localhost:9000")
+TALLY_COMPANY = os.getenv("TALLY_COMPANY", "")
+TALLY_SALES_TYPES = _list("TALLY_SALES_TYPES", "sales")
+TALLY_RECEIPT_TYPES = _list("TALLY_RECEIPT_TYPES", "receipt")
+TALLY_CREDIT_NOTE_TYPES = _list("TALLY_CREDIT_NOTE_TYPES", "credit note")
+ZOHO_DC = os.getenv("ZOHO_DC", "in")
+ZOHO_ORG_ID = os.getenv("ZOHO_ORG_ID", "")
+ZOHO_CLIENT_ID = os.getenv("ZOHO_CLIENT_ID", "")
+ZOHO_CLIENT_SECRET = os.getenv("ZOHO_CLIENT_SECRET", "")
+ZOHO_REFRESH_TOKEN = os.getenv("ZOHO_REFRESH_TOKEN", "")
+OUTBOUND_CHANNELS = _list("OUTBOUND_CHANNELS", "email")  # email, whatsapp
+WHATSAPP_BACKEND = os.getenv("WHATSAPP_BACKEND", "mock").lower()   # mock | cloud
+WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
+WHATSAPP_TEMPLATE = os.getenv("WHATSAPP_TEMPLATE", "")
+WHATSAPP_PORT = int(os.getenv("WHATSAPP_PORT", "8502"))
+IMAP_HOST = os.getenv("IMAP_HOST", "")
+IMAP_USER = os.getenv("IMAP_USER", "")
+IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "")
+IMAP_FOLDER = os.getenv("IMAP_FOLDER", "INBOX")
+AUTO_APPLY_PAYMENTS = os.getenv("AUTO_APPLY_PAYMENTS", "1") == "1"
+WORKER_INTERVAL_MIN = float(os.getenv("WORKER_INTERVAL_MIN", "15"))
+NOTIFY_OWNER = os.getenv("NOTIFY_OWNER", "1") == "1"
+DASHBOARD_URL = os.getenv("DASHBOARD_URL", "http://127.0.0.1:8501")

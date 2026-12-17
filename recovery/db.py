@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS attempts(
 CREATE TABLE IF NOT EXISTS audit_log(
   id INTEGER PRIMARY KEY, ts TEXT, sim_date TEXT, case_id INTEGER, debtor_id INTEGER,
   actor TEXT, event TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS bank_txns(
+  id INTEGER PRIMARY KEY, hash TEXT UNIQUE, date TEXT, amount INTEGER, narration TEXT, ref TEXT,
+  status TEXT, debtor_id INTEGER, invoice_nos TEXT, receipt_id INTEGER, confidence TEXT, reason TEXT, created_on TEXT);
+CREATE TABLE IF NOT EXISTS sync_log(id INTEGER PRIMARY KEY, ts TEXT, source TEXT, ok INTEGER, detail TEXT);
+CREATE TABLE IF NOT EXISTS inbound_seen(msg_id TEXT PRIMARY KEY, ts TEXT);
+CREATE TABLE IF NOT EXISTS unmatched_inbox(
+  id INTEGER PRIMARY KEY, ts TEXT, channel TEXT, sender TEXT, body TEXT, status TEXT DEFAULT 'new');
+CREATE TABLE IF NOT EXISTS notified(key TEXT PRIMARY KEY, ts TEXT);
 CREATE TABLE IF NOT EXISTS bank_rates(
   effective_from TEXT PRIMARY KEY, rate_pct TEXT NOT NULL, source TEXT, verified INTEGER DEFAULT 0);
 """
@@ -76,10 +84,13 @@ SEED_RATES = [
 def connect(path=None) -> sqlite3.Connection:
     p = Path(path or config.DB_PATH)
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(p, check_same_thread=False)
+    conn = sqlite3.connect(p, check_same_thread=False, timeout=30)  # dashboard and worker share the file
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    if "source" not in [r[1] for r in conn.execute("PRAGMA table_info(receipts)")]:
+        conn.execute("ALTER TABLE receipts ADD COLUMN source TEXT")  # 'bank', 'tally', 'zoho', ... (NULL = manual import)
     if not conn.execute("SELECT 1 FROM bank_rates").fetchone():
         conn.executemany("INSERT INTO bank_rates VALUES(?,?,?,?)", SEED_RATES)
     if not conn.execute("SELECT 1 FROM creditor").fetchone():

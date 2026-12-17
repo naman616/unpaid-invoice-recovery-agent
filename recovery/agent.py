@@ -50,7 +50,10 @@ def run_case(conn, case_id, trigger="scheduled", llm=None, today=None) -> dict:
     today = today or db.today(conn)
 
     def skip(why):
-        db.audit(conn, "agent_skipped", {"why": why, "trigger": trigger}, case_id, did, "agent")
+        # the background worker calls often; log each reason once per case per day
+        if not db.row(conn, "SELECT 1 FROM audit_log WHERE case_id=? AND event='agent_skipped' AND sim_date=? AND detail LIKE ?",
+                      (case_id, today.isoformat(), f'%"why": "{why}"%')):
+            db.audit(conn, "agent_skipped", {"why": why, "trigger": trigger}, case_id, did, "agent")
         return {"skipped": why}
 
     if case["status"] == "closed":

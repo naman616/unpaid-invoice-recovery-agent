@@ -6,7 +6,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from recovery import actions, agent, approvals, db, engine, importer, legal, replies, sample_data, scheduler
+from recovery import actions, agent, approvals, config, db, engine, importer, inbound, legal, payments, replies, sample_data, scheduler, sync
+import worker
 from recovery.llm import get_llm, llm_status
 from recovery.money import fmt_date, inr
 
@@ -54,7 +55,7 @@ def df(rows, **kw):
 
 # ---------------------------------------------------------------- sidebar
 st.sidebar.title("Invoice Recovery")
-page = st.sidebar.radio("Go to", ["Overview", "Approval queue", "Case", "Import", "Simulator"], label_visibility="collapsed")
+page = st.sidebar.radio("Go to", ["Overview", "Approval queue", "Case", "Import", "Automation", "Simulator"], label_visibility="collapsed")
 n_pending = len(approvals.pending(conn))
 st.sidebar.markdown(f"**Date:** {fmt_date(today)}" + (" (simulated)" if SIM else ""))
 st.sidebar.markdown(f"**Waiting for approval:** {n_pending}")
@@ -247,6 +248,60 @@ elif page == "Import":
             db.audit(conn, "rates_updated", {"rows": len(clean)}, actor="human"); flash("Rates saved."); st.rerun()
         except Exception as e:
             st.error(f"Check the rows (date as YYYY-MM-DD, rate as a number): {e}")
+
+# ---------------------------------------------------------------- automation
+elif page == "Automation":
+    from datetime import datetime
+    st.title("Automation")
+    hb = db.get_setting(conn, "worker_heartbeat")
+    age = (datetime.now() - datetime.fromisoformat(hb)).total_seconds() / 60 if hb else None
+    if SIM:
+        st.warning("The simulated clock is on, so the background worker is paused. Reset to the real date on the Simulator page.")
+    elif age is None or age > 3 * config.WORKER_INTERVAL_MIN:
+        st.info("The background worker is not running. Start it in a second terminal with:  python worker.py")
+    else:
+        st.success(f"Background worker is running (last pass {age:.0f} min ago).")
+    df([{"Setting": k, "Value": v} for k, v in [
+        ("Accounting connectors", ", ".join(config.CONNECTORS) or "none (manual import or folder only)"),
+        ("Messages go out by", ", ".join(config.OUTBOUND_CHANNELS) + "  (legal notices: email only)"),
+        ("Email sending", config.EMAIL_BACKEND), ("Email reading (IMAP)", config.IMAP_HOST or "not set"),
+        ("WhatsApp", config.WHATSAPP_BACKEND), ("Auto-apply sure payment matches", "yes" if config.AUTO_APPLY_PAYMENTS else "no, a person confirms all"),
+        ("Worker interval", f"{config.WORKER_INTERVAL_MIN:g} minutes")]])
+    st.caption(f"Drop Excel/CSV exports in {config.INBOX_DIR} and bank statements in {config.INBOX_DIR}/bank. Secrets live in .env, not here.")
+    a, b = st.columns(2)
+    if a.button("Run a full pass now"):
+        out = worker.cycle(conn, llm)
+        flash("Paused: simulated clock is on." if out.get("paused") else "Pass done: " + "; ".join(f"{k}: {v}" for k, v in out.items() if v)); st.rerun()
+    if b.button("Pull accounting data now"):
+        flash("; ".join(sync.run_sync(conn)) or "No connectors configured."); st.rerun()
+
+    st.subheader("Bank statement")
+    up = st.file_uploader("Upload a bank statement (CSV or Excel)", type=["csv", "xlsx", "xls"], key="bankfile")
+    if up and st.button("Import statement", type="primary"):
+        try:
+            flash(f"Statement imported: {payments.import_statement(conn, up, up.name)}")
+        except Exception as e:
+            flash(f"Could not read the statement: {e}", "error")
+        st.rerun()
+    st.caption("Money is applied automatically only when the debtor name and an exact invoice amount both match. Anything else waits for you below.")
+    todo = db.rows(conn, "SELECT t.*, d.name debtor FROM bank_txns t LEFT JOIN debtors d ON d.id=t.debtor_id WHERE t.status IN ('suggested','unmatched') ORDER BY t.id DESC")
+    st.subheader(f"Payments to review ({len(todo)})")
+    if todo:
+        lab = {t["id"]: f"{fmt_date(t['date'])} · {inr(t['amount'])} · {t['status']}" for t in todo}
+        tid = st.selectbox("Payment", list(lab), format_func=lab.get)
+        t = next(x for x in todo if x["id"] == tid)
+        st.text(f"Narration: {t['narration']}\nReference: {t['ref']}\nWhy: {t['reason']}")
+        names = {d["name"]: d["id"] for d in debtors()}
+        pick = st.selectbox("Apply to debtor", list(names), index=list(names.values()).index(t["debtor_id"]) if t["debtor_id"] in names.values() else 0)
+        c = st.columns(2)
+        if c[0].button("Confirm and record payment"):
+            payments.apply_match(conn, tid, names[pick], None, "human"); flash("Payment recorded."); st.rerun()
+        if c[1].button("Ignore (not a customer payment)"):
+            payments.ignore_txn(conn, tid); st.rerun()
+    st.subheader("Messages from people we could not identify")
+    df([{"Time": r["ts"], "Channel": r["channel"], "From": r["sender"], "Text": r["body"][:300]} for r in db.rows(conn, "SELECT * FROM unmatched_inbox ORDER BY id DESC LIMIT 30")])
+    st.subheader("Recent background activity")
+    df([{"Time": r["ts"], "Source": r["source"], "OK": "yes" if r["ok"] else "NO", "Detail": r["detail"]} for r in db.rows(conn, "SELECT * FROM sync_log ORDER BY id DESC LIMIT 30")])
 
 # ---------------------------------------------------------------- simulator
 else:
