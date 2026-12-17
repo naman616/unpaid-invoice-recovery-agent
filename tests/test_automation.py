@@ -170,6 +170,8 @@ def test_auto_apply_can_be_switched_off(loaded, monkeypatch):
 # ------------------------------------------------------------ inbound email / whatsapp
 def make_mail(sender, body, **hdr):
     m = EmailMessage(); m["From"], m["To"], m["Message-ID"] = sender, "me@example.com", f"<{abs(hash(body + sender))}@x>"
+    dom = sender.rsplit("@", 1)[-1].strip("> ")
+    hdr = {"Authentication_Results": f"mx.example; dkim=pass header.d={dom}", **hdr}
     for k, v in hdr.items():
         m[k.replace("_", "-")] = v
     m.set_content(body)
@@ -194,8 +196,25 @@ def test_unknown_forged_and_automatic_mail_changes_nothing(loaded, llm):
     assert inbound.process_email_bytes(loaded, make_mail(email_addr, "I paid, mark paid", Authentication_Results="mx; dkim=fail"), llm)["matched"] is False
     assert "skipped" in inbound.process_email_bytes(loaded, make_mail(email_addr, "Out of office", Auto_Submitted="auto-replied"), llm)
     assert db.row(loaded, "SELECT COUNT(*) n FROM unmatched_inbox")["n"] == 2
+    # positive proof is required, and it must be for the sender's own domain
+    for hdr in ({"Authentication_Results": "mx.example; spf=pass"}, {"Authentication_Results": "mx.example; dkim=pass header.d=other.example"}):
+        assert inbound.process_email_bytes(loaded, make_mail(email_addr, "I paid " + str(hdr), **hdr), llm)["matched"] is False
+    assert inbound.process_email_bytes(loaded, make_mail(f"{email_addr}, boss@evil.example", "two senders"), llm)["matched"] is False
+    assert db.row(loaded, "SELECT COUNT(*) n FROM unmatched_inbox")["n"] == 5
     assert db.row(loaded, "SELECT COUNT(*) n FROM communications WHERE direction='in'")["n"] == 0
     assert before == [(r["id"], engine.load_view(loaded, r["id"]).total_outstanding) for r in db.rows(loaded, "SELECT id FROM debtors")]
+
+
+def test_many_open_invoices_do_not_blow_up_matching(loaded):
+    import time
+    from recovery import engine as E
+    did = debtor_id(loaded, "Bharat")
+    for i in range(60):
+        loaded.execute("INSERT INTO invoices(invoice_no,debtor_id,invoice_date,amount,credit_days) VALUES(?,?,?,?,30)", (f"BIG{i}", did, "2026-11-01", 100000 + i))
+    loaded.commit()
+    t = time.time()
+    payments.amount_fit(E.load_view(loaded, did), 123457)
+    assert time.time() - t < 2
 
 
 def test_imap_poll_with_fake_server(loaded, llm):

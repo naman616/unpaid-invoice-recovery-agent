@@ -79,10 +79,15 @@ def name_score(debtor_name: str, narration: str) -> tuple[float, int]:
 def amount_fit(view: engine.DebtorView, amount: int, promise_amounts=()) -> tuple[str, list[tuple[str, int]]] | None:
     """Does this amount exactly equal one open invoice, a combination of them, everything owed, or a standing promise?"""
     open_ = sorted(view.open(), key=lambda i: (i.invoice_date, i.id))
-    for n in range(1, min(len(open_), 12) + 1):
+    # combinations grow explosively with the number of open invoices, so only search them for small accounts;
+    # larger ones still match a single invoice or the full balance, anything else goes to a person
+    sizes = range(1, min(len(open_), 4) + 1) if len(open_) <= 15 else range(1, 2)
+    for n in sizes:
         for combo in itertools.combinations(open_, n):
             if sum(i.outstanding for i in combo) == amount:
                 return ("invoice" if n == 1 else "invoices", [(i.invoice_no, i.outstanding) for i in combo])
+    if open_ and sum(i.outstanding for i in open_) == amount:
+        return "invoices", [(i.invoice_no, i.outstanding) for i in open_]
     if amount in promise_amounts:
         return "promise", []
     return None

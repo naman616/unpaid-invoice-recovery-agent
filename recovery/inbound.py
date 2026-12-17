@@ -9,7 +9,7 @@ import hashlib
 import imaplib
 import re
 from datetime import datetime
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 
 from . import config, db, replies
 from .channels import wa_number
@@ -60,6 +60,27 @@ def clean_email_body(msg) -> str:
     return "\n".join(lines).strip()[:4000]
 
 
+def trusted_sender(msg) -> bool:
+    """One unambiguous From address, and (when IMAP_REQUIRE_AUTH=1) a positive dmarc/dkim pass for that same domain,
+    as recorded by YOUR mail server in Authentication-Results. No pass = treated as suspicious and shown to a person."""
+    froms = msg.get_all("From") or []
+    addrs = getaddresses(froms)
+    if len(froms) != 1 or len(addrs) != 1 or "@" not in addrs[0][1]:
+        return False
+    if not config.IMAP_REQUIRE_AUTH:
+        return not any(x in (msg["Authentication-Results"] or "").lower() for x in ("dkim=fail", "spf=fail", "dmarc=fail"))
+    dom = addrs[0][1].rsplit("@", 1)[1].lower()
+    for res in msg.get_all("Authentication-Results") or []:
+        res = res.lower()
+        for m in re.finditer(r"dmarc=pass[^;]*?header\.from=([a-z0-9.\-]+)", res):
+            if m.group(1) == dom:
+                return True
+        for m in re.finditer(r"dkim=pass[^;]*?header\.d=([a-z0-9.\-]+)", res):
+            if dom == m.group(1) or dom.endswith("." + m.group(1)):
+                return True
+    return False
+
+
 def process_email_bytes(conn, raw: bytes, llm=None) -> dict:
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     mid = (msg["Message-ID"] or hashlib.md5(raw).hexdigest()).strip()
@@ -69,9 +90,7 @@ def process_email_bytes(conn, raw: bytes, llm=None) -> dict:
     own = {(config.IMAP_USER or "").lower(), (db.creditor(conn)["email"] or "").lower()} - {""}
     if sender in own or (msg["Auto-Submitted"] or "no").lower() != "no" or (msg["Precedence"] or "").lower() in ("bulk", "auto_reply", "junk"):
         return {"skipped": "auto-generated or own mail"}
-    auth = (msg["Authentication-Results"] or "").lower()
-    forged = any(x in auth for x in ("dkim=fail", "spf=fail", "dmarc=fail"))
-    return handle_inbound(conn, "email", sender, clean_email_body(msg), llm, suspicious=forged)
+    return handle_inbound(conn, "email", sender, clean_email_body(msg), llm, suspicious=not trusted_sender(msg))
 
 
 def poll_imap(conn, llm=None, client=None) -> list[str]:
