@@ -60,37 +60,72 @@ def clean_email_body(msg) -> str:
     return "\n".join(lines).strip()[:4000]
 
 
-def parse_auth_results(value: str) -> tuple[str, list[tuple[str, str, dict]]]:
-    """'mx.example; dkim=pass header.d=a.com; dmarc=pass header.from=a.com' -> ('mx.example', [(method, result, props), ...])"""
-    parts = [p.strip() for p in re.sub(r"\([^)]*\)", " ", value).split(";")]
-    authserv = (parts[0].split() or [""])[0].lower() if parts else ""
+def _tokenize(value: str):
+    """Split an Authentication-Results value on ';' at the top level only. Follows RFC 8601: quoted strings and nested
+    comments are honoured, comments are dropped. Returns None if quotes or parentheses do not balance."""
+    segs, cur, depth, quoted, i = [], [], 0, False, 0
+    while i < len(value):
+        ch = value[i]
+        if quoted:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < len(value):
+                i += 1; cur.append(value[i])
+            elif ch == '"':
+                quoted = False
+        elif depth:
+            if ch == "\\":
+                i += 1
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+        elif ch == "(":
+            depth = 1; cur.append(" ")
+        elif ch == '"':
+            quoted = True; cur.append(ch)
+        elif ch == ";":
+            segs.append("".join(cur)); cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    if quoted or depth:
+        return None
+    segs.append("".join(cur))
+    return [x.strip() for x in segs]
+
+
+def parse_auth_results(value: str):
+    """-> (authserv_id, [(method, result, {property: value})]) or None when the header does not parse cleanly."""
+    segs = _tokenize(value)
+    if not segs or not re.fullmatch(r"[A-Za-z0-9.\-]+(\s+\d+)?", segs[0]):
+        return None
     out = []
-    for p in parts[1:]:
-        m = re.match(r"^(dkim|dmarc|spf)\s*=\s*([a-z]+)\b(.*)$", p, re.I | re.S)
-        if m:
-            props = {k.lower(): v.strip('"').lower() for k, v in re.findall(r"(?:^|\s)(header\.[a-z]+)=([^\s;]+)", m.group(3), re.I)}
-            out.append((m.group(1).lower(), m.group(2).lower(), props))
-    return authserv, out
+    for seg in segs[1:]:
+        if seg.lower() == "none":
+            continue
+        m = re.fullmatch(r"([A-Za-z0-9\-]+)\s*=\s*([A-Za-z]+)((?:\s+[A-Za-z0-9\-]+\.[A-Za-z0-9\-]+\s*=\s*(?:\"[^\"]*\"|[^\s\"]+))*)\s*(?:\s+reason=(?:\"[^\"]*\"|\S+))?", seg)
+        if not m:
+            return None                                     # anything we cannot read exactly = untrusted
+        props = {k.lower(): v.strip('"').lower() for k, v in re.findall(r"([A-Za-z0-9\-]+\.[A-Za-z0-9\-]+)\s*=\s*(\"[^\"]*\"|[^\s\"]+)", m.group(3))}
+        out.append((m.group(1).lower(), m.group(2).lower(), props))
+    return segs[0].split()[0].lower(), out
 
 
 def trusted_sender(msg) -> bool:
-    """One unambiguous From address and, when IMAP_REQUIRE_AUTH=1, a positive result for that exact domain.
-    Only the TOPMOST Authentication-Results header counts, and only if its server id is one of IMAP_AUTHSERV_ID (your own
-    mail server): anything below it, or added by the sender, is ignored. Parent domains do not count. A fail means untrusted.
-    No pass / unknown server = treated as suspicious and shown to a person."""
+    """Fails closed. Trusted only if: exactly one From address; the TOPMOST Authentication-Results header parses cleanly and
+    was written by one of IMAP_AUTHSERV_ID (your own mail server); it has no failures; and it has a dmarc=pass (header.from)
+    or dkim=pass (header.d) for exactly the sender's domain. Anything else is shown to a person instead of acted on."""
     froms = msg.get_all("From") or []
     addrs = getaddresses(froms)
     if len(froms) != 1 or len(addrs) != 1 or "@" not in addrs[0][1]:
         return False
     dom = addrs[0][1].rsplit("@", 1)[1].strip().lower()
     top = (msg.get_all("Authentication-Results") or [None])[0]
-    authserv, results = parse_auth_results(top) if top else ("", [])
-    trusted_server = authserv in config.IMAP_AUTHSERV_ID
-    if not config.IMAP_REQUIRE_AUTH:
-        return not (trusted_server and any(r == "fail" for _, r, _ in results))
-    if not trusted_server:
+    parsed = parse_auth_results(str(top)) if top else None
+    if not parsed or parsed[0] not in config.IMAP_AUTHSERV_ID:
         return False
-    if any(r == "fail" for _, r, _ in results):
+    results = parsed[1]
+    if any(r in ("fail", "softfail", "permerror", "temperror") for m, r, _ in results if m in ("dkim", "dmarc", "spf")):
         return False
     return any(r == "pass" and ((m == "dmarc" and pr.get("header.from") == dom) or (m == "dkim" and pr.get("header.d") == dom))
                for m, r, pr in results)

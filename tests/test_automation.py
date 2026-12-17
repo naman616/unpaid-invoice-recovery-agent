@@ -209,11 +209,17 @@ def test_unknown_forged_and_automatic_mail_changes_nothing(loaded, llm):
            {"Authentication_Results": "mx.example; dkim=pass header.d=example.com.attacker.net"},
            {"Authentication_Results": "evil.example; dkim=pass header.d=bharat.example.com"},          # not our mail server
            {"Authentication_Results": "mx.example; dkim=pass header.d=bharat.example.com; dmarc=fail header.from=bharat.example.com"},
-           {"Authentication_Results": "mx.example; dkim=pass header.d=example.com"})                  # parent domain only
+           {"Authentication_Results": "mx.example; dkim=pass header.d=example.com"},                  # parent domain only
+           {"Authentication_Results": "mx.example; dkim=pass (a comment) header.d=bharat.example.com; dmarc=fail header.from=bharat.example.com"},
+           {"Authentication_Results": 'mx.example; dkim=pass header.d=bharat.example.com; x="unclosed'},   # does not parse
+           {"Authentication_Results": "mx.example; dkim=pass header.d=bharat.example.com junk here"},     # does not parse
+           {"Authentication_Results": "mx.example; (dkim=pass header.d=bharat.example.com)"})             # inside a comment
     for hdr in bad:
         assert inbound.process_email_bytes(loaded, make_mail(email_addr, "I paid " + str(hdr), **hdr), llm)["matched"] is False
     assert inbound.process_email_bytes(loaded, make_mail(f"{email_addr}, boss@evil.example", "two senders"), llm)["matched"] is False
     assert db.row(loaded, "SELECT COUNT(*) n FROM unmatched_inbox")["n"] == 2 + len(bad) + 1
+    assert inbound.parse_auth_results('mx.example; dkim=pass header.d="a.com" (ok); spf=pass smtp.mailfrom=a.com') == \
+        ("mx.example", [("dkim", "pass", {"header.d": "a.com"}), ("spf", "pass", {"smtp.mailfrom": "a.com"})])
     assert db.row(loaded, "SELECT COUNT(*) n FROM communications WHERE direction='in'")["n"] == 0
     assert before == [(r["id"], engine.load_view(loaded, r["id"]).total_outstanding) for r in db.rows(loaded, "SELECT id FROM debtors")]
 
