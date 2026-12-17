@@ -74,7 +74,7 @@ python run.py --worker
 
 1. **Pulls your accounting data**: set `CONNECTORS=` in `.env` to `tally`, `zoho` and/or `folder`. `folder` reads any Excel/CSV export you drop in `data/inbox/`, so it works with Busy, Vyapar, Marg and others.
 2. **Matches bank payments**: drop bank statements (CSV or Excel) in `data/inbox/bank/` or upload them on the **Automation** page. A payment is applied automatically only when the customer name **and** an exact invoice amount both match. Everything else waits for you to confirm on the Automation page. If the same payment later appears in your accounting software, it is not counted twice.
-3. **Reads replies**: email through IMAP (`IMAP_*` in `.env`) and WhatsApp through a webhook (`WHATSAPP_*`). Replies from unknown senders are listed, not acted on.
+3. **Reads replies**: email through IMAP (`IMAP_*` in `.env`; also set `IMAP_AUTHSERV_ID` to your mail provider's id, or every email is held for you to read) and WhatsApp through a webhook (`WHATSAPP_*`). Replies from unknown senders are listed, not acted on.
 4. **Runs the agent** and drafts messages into the Approval queue.
 5. **Emails you a short summary** (counts only) when something needs approval.
 

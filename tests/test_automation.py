@@ -1,4 +1,6 @@
 """Automation layer: connectors, bank matching, inbound email/WhatsApp, worker. No network: everything is faked."""
+import email
+import email.policy
 import hashlib
 import hmac
 import io
@@ -168,6 +170,11 @@ def test_auto_apply_can_be_switched_off(loaded, monkeypatch):
 
 
 # ------------------------------------------------------------ inbound email / whatsapp
+@pytest.fixture(autouse=True)
+def trusted_authserv(monkeypatch):
+    monkeypatch.setattr(config, "IMAP_AUTHSERV_ID", ["mx.example"])
+
+
 def make_mail(sender, body, **hdr):
     m = EmailMessage(); m["From"], m["To"], m["Message-ID"] = sender, "me@example.com", f"<{abs(hash(body + sender))}@x>"
     dom = sender.rsplit("@", 1)[-1].strip("> ")
@@ -197,12 +204,31 @@ def test_unknown_forged_and_automatic_mail_changes_nothing(loaded, llm):
     assert "skipped" in inbound.process_email_bytes(loaded, make_mail(email_addr, "Out of office", Auto_Submitted="auto-replied"), llm)
     assert db.row(loaded, "SELECT COUNT(*) n FROM unmatched_inbox")["n"] == 2
     # positive proof is required, and it must be for the sender's own domain
-    for hdr in ({"Authentication_Results": "mx.example; spf=pass"}, {"Authentication_Results": "mx.example; dkim=pass header.d=other.example"}):
+    bad = ({"Authentication_Results": "mx.example; spf=pass"},
+           {"Authentication_Results": "mx.example; dkim=pass header.d=other.example"},
+           {"Authentication_Results": "mx.example; dkim=pass header.d=example.com.attacker.net"},
+           {"Authentication_Results": "evil.example; dkim=pass header.d=bharat.example.com"},          # not our mail server
+           {"Authentication_Results": "mx.example; dkim=pass header.d=bharat.example.com; dmarc=fail header.from=bharat.example.com"},
+           {"Authentication_Results": "mx.example; dkim=pass header.d=example.com"})                  # parent domain only
+    for hdr in bad:
         assert inbound.process_email_bytes(loaded, make_mail(email_addr, "I paid " + str(hdr), **hdr), llm)["matched"] is False
     assert inbound.process_email_bytes(loaded, make_mail(f"{email_addr}, boss@evil.example", "two senders"), llm)["matched"] is False
-    assert db.row(loaded, "SELECT COUNT(*) n FROM unmatched_inbox")["n"] == 5
+    assert db.row(loaded, "SELECT COUNT(*) n FROM unmatched_inbox")["n"] == 2 + len(bad) + 1
     assert db.row(loaded, "SELECT COUNT(*) n FROM communications WHERE direction='in'")["n"] == 0
     assert before == [(r["id"], engine.load_view(loaded, r["id"]).total_outstanding) for r in db.rows(loaded, "SELECT id FROM debtors")]
+
+
+def test_only_the_top_auth_header_from_our_server_counts(loaded, llm):
+    did = debtor_id(loaded, "Bharat"); addr = db.row(loaded, "SELECT email FROM debtors WHERE id=?", (did,))["email"]
+    raw = make_mail(addr, "forged", Authentication_Results="evil.example; none")
+    m = email.message_from_bytes(raw, policy=email.policy.default)
+    m["Authentication-Results"] = f"mx.example; dkim=pass header.d={addr.split('@')[1]}"  # appended BELOW the first one = sender-supplied
+    assert inbound.trusted_sender(m) is False
+    ok = email.message_from_bytes(make_mail(addr, "real"), policy=email.policy.default)
+    assert inbound.trusted_sender(ok) is True
+    monkey = pytest.MonkeyPatch(); monkey.setattr(config, "IMAP_AUTHSERV_ID", [])
+    assert inbound.trusted_sender(ok) is False                                                  # server id not configured
+    monkey.undo()
 
 
 def test_many_open_invoices_do_not_blow_up_matching(loaded):

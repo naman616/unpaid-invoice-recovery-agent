@@ -60,25 +60,40 @@ def clean_email_body(msg) -> str:
     return "\n".join(lines).strip()[:4000]
 
 
+def parse_auth_results(value: str) -> tuple[str, list[tuple[str, str, dict]]]:
+    """'mx.example; dkim=pass header.d=a.com; dmarc=pass header.from=a.com' -> ('mx.example', [(method, result, props), ...])"""
+    parts = [p.strip() for p in re.sub(r"\([^)]*\)", " ", value).split(";")]
+    authserv = (parts[0].split() or [""])[0].lower() if parts else ""
+    out = []
+    for p in parts[1:]:
+        m = re.match(r"^(dkim|dmarc|spf)\s*=\s*([a-z]+)\b(.*)$", p, re.I | re.S)
+        if m:
+            props = {k.lower(): v.strip('"').lower() for k, v in re.findall(r"(?:^|\s)(header\.[a-z]+)=([^\s;]+)", m.group(3), re.I)}
+            out.append((m.group(1).lower(), m.group(2).lower(), props))
+    return authserv, out
+
+
 def trusted_sender(msg) -> bool:
-    """One unambiguous From address, and (when IMAP_REQUIRE_AUTH=1) a positive dmarc/dkim pass for that same domain,
-    as recorded by YOUR mail server in Authentication-Results. No pass = treated as suspicious and shown to a person."""
+    """One unambiguous From address and, when IMAP_REQUIRE_AUTH=1, a positive result for that exact domain.
+    Only the TOPMOST Authentication-Results header counts, and only if its server id is one of IMAP_AUTHSERV_ID (your own
+    mail server): anything below it, or added by the sender, is ignored. Parent domains do not count. A fail means untrusted.
+    No pass / unknown server = treated as suspicious and shown to a person."""
     froms = msg.get_all("From") or []
     addrs = getaddresses(froms)
     if len(froms) != 1 or len(addrs) != 1 or "@" not in addrs[0][1]:
         return False
+    dom = addrs[0][1].rsplit("@", 1)[1].strip().lower()
+    top = (msg.get_all("Authentication-Results") or [None])[0]
+    authserv, results = parse_auth_results(top) if top else ("", [])
+    trusted_server = authserv in config.IMAP_AUTHSERV_ID
     if not config.IMAP_REQUIRE_AUTH:
-        return not any(x in (msg["Authentication-Results"] or "").lower() for x in ("dkim=fail", "spf=fail", "dmarc=fail"))
-    dom = addrs[0][1].rsplit("@", 1)[1].lower()
-    for res in msg.get_all("Authentication-Results") or []:
-        res = res.lower()
-        for m in re.finditer(r"dmarc=pass[^;]*?header\.from=([a-z0-9.\-]+)", res):
-            if m.group(1) == dom:
-                return True
-        for m in re.finditer(r"dkim=pass[^;]*?header\.d=([a-z0-9.\-]+)", res):
-            if dom == m.group(1) or dom.endswith("." + m.group(1)):
-                return True
-    return False
+        return not (trusted_server and any(r == "fail" for _, r, _ in results))
+    if not trusted_server:
+        return False
+    if any(r == "fail" for _, r, _ in results):
+        return False
+    return any(r == "pass" and ((m == "dmarc" and pr.get("header.from") == dom) or (m == "dkim" and pr.get("header.d") == dom))
+               for m, r, pr in results)
 
 
 def process_email_bytes(conn, raw: bytes, llm=None) -> dict:

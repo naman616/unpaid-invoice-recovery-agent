@@ -55,6 +55,7 @@ IMAP_HOST = os.getenv("IMAP_HOST", "")
 IMAP_USER = os.getenv("IMAP_USER", "")
 IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "")
 IMAP_FOLDER = os.getenv("IMAP_FOLDER", "INBOX")
+IMAP_AUTHSERV_ID = _list("IMAP_AUTHSERV_ID")  # your mail server's id in Authentication-Results, e.g. mx.google.com
 IMAP_REQUIRE_AUTH = os.getenv("IMAP_REQUIRE_AUTH", "1") == "1"  # only trust mail your server marked dkim/dmarc=pass for the sender domain
 AUTO_APPLY_PAYMENTS = os.getenv("AUTO_APPLY_PAYMENTS", "1") == "1"
 WORKER_INTERVAL_MIN = float(os.getenv("WORKER_INTERVAL_MIN", "15"))
