@@ -37,7 +37,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn = db.connect()
             a = alerts.parse_alert(str(json.loads(body).get("text", "")), db.today(conn))
-            res = payments.ingest(conn, [a]) if a else "not a credit alert"
+            # a text message can be forged by anyone who gets the token, so a person always confirms these
+            res = payments.ingest(conn, [a], allow_auto=False) if a else "not a credit alert"
         except Exception as e:
             db.audit(db.connect(), "webhook_error", {"error": str(e)[:300]}, actor="system")
             return self._reply(400, "bad request")

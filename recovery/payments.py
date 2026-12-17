@@ -94,28 +94,34 @@ def amount_fit(view: engine.DebtorView, amount: int, promise_amounts=()) -> tupl
 
 
 def learn_aliases(conn, debtor_id, narration):
-    """After a person confirms a payment, remember how this payer shows up (UPI id / payer name), so the next payment
-    from them, say the owner's personal UPI paying the company's bill, matches on its own."""
-    for a in alerts.vpas_in(narration) + [x.lower() for x in [alerts.payer_of(narration)] if x]:
-        if len(a) >= 5:
-            db.execute(conn, "INSERT INTO payer_aliases VALUES(?,?) ON CONFLICT(alias) DO UPDATE SET debtor_id=excluded.debtor_id", (a, debtor_id))
+    """After a person confirms a payment, remember the payer's UPI id (the one after 'from'/'by' only), so the next payment
+    from it is recognised. Never the owner's own ids, never overwriting an id that belongs to another debtor."""
+    own = {(db.creditor(conn)["email"] or "").lower()} | {x.lower() for x in config.PAYMENT_ALERT_DOMAINS}
+    for v in alerts.payer_vpas(narration):
+        if v in own or len(v) < 6:
+            continue
+        cur = db.row(conn, "SELECT debtor_id FROM payer_aliases WHERE alias=?", (v,))
+        if cur and cur["debtor_id"] != debtor_id:
+            db.audit(conn, "payer_alias_conflict", {"alias": v, "existing": cur["debtor_id"], "new": debtor_id}, actor="system")
+        elif not cur:
+            db.execute(conn, "INSERT INTO payer_aliases VALUES(?,?)", (v, debtor_id))
 
 
 def alias_debtor(conn, narration: str):
-    low = narration.lower()
-    ids = {r["debtor_id"] for r in db.rows(conn, "SELECT * FROM payer_aliases") if r["alias"] in low}
+    """Exact payer-id match (whole token, not substring); only if it points to exactly one debtor."""
+    ids = {r["debtor_id"] for v in alerts.payer_vpas(narration) for r in db.rows(conn, "SELECT debtor_id FROM payer_aliases WHERE alias=?", (v,))}
     return db.row(conn, "SELECT * FROM debtors WHERE id=?", (ids.pop(),)) if len(ids) == 1 else None
 
 
 def match_txn(conn, txn: dict) -> dict:
     cands = []
     known = alias_debtor(conn, txn["narration"])
-    if known:
-        cands.append((1.0, 2, known))               # a payer we have seen and a person confirmed before
     for d in db.rows(conn, "SELECT * FROM debtors"):
         score, hit = name_score(d["name"], txn["narration"])
-        if score >= 0.5 and hit >= 1 and not known:
+        if score >= 0.5 and hit >= 1:
             cands.append((score, hit, d))
+    if known and not any(c[2]["id"] == known["id"] for c in cands):
+        cands.append((0.6, 0, known))               # known payer id but no name evidence: a person must confirm, never auto
     cands.sort(key=lambda x: (-x[0], -x[1]))
     promises = {}
     if cands:
@@ -176,7 +182,7 @@ def apply_match(conn, txn_id, debtor_id, invoice_nos=None, user="system") -> int
     return rid
 
 
-def ingest(conn, txns: list[dict]) -> dict:
+def ingest(conn, txns: list[dict], allow_auto: bool = True) -> dict:
     """Store new bank credits (duplicates are skipped), match them, and auto-apply the safe ones."""
     stats = {"new": 0, "duplicate": 0, "auto": 0, "suggested": 0, "unmatched": 0}
     for t in txns:
@@ -193,7 +199,7 @@ def ingest(conn, txns: list[dict]) -> dict:
                          (h, t["date"].isoformat(), t["amount"], t["narration"], t["ref"], "suggested" if m["status"] == "auto" else m["status"],
                           m["debtor_id"], m["confidence"], m["reason"], db.today(conn).isoformat()))
         stats["new"] += 1
-        if m["status"] == "auto" and config.AUTO_APPLY_PAYMENTS:
+        if m["status"] == "auto" and config.AUTO_APPLY_PAYMENTS and allow_auto:
             apply_match(conn, tid, m["debtor_id"], m["invoice_nos"]); stats["auto"] += 1
         else:
             stats["suggested" if m["status"] in ("auto", "suggested") else "unmatched"] += 1

@@ -40,8 +40,13 @@ def payer_of(text: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def vpas_in(text: str) -> list[str]:
-    return sorted({v.lower() for v in VPA.findall(text)})
+PAYER_VPA = re.compile(r"\b(?:from|by)\s+(?:vpa\s+)?([a-z0-9._\-]{2,}@[a-z][a-z0-9]+)\b", re.I)
+
+
+def payer_vpas(text: str) -> set[str]:
+    """Only the UPI id that follows 'from' / 'by' (the payer). Never ids after 'to' or in remarks."""
+    m = PAYER_VPA.search(text or "")          # first only: later 'from x' can sit in a payer-written remark
+    return {m.group(1).lower()} if m else set()
 
 
 def parse_alert(text: str, received: date) -> dict | None:

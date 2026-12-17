@@ -46,7 +46,18 @@ def test_payer_alias_is_learned_after_a_person_confirms(loaded):
     payments.apply_match(loaded, t["id"], did, None, "human")
     b = alerts.parse_alert("You received Rs 777.00 from rajesh.k@okhdfc via UPI Ref 444455556666", db.today(loaded))
     payments.ingest(loaded, [b])
-    assert db.row(loaded, "SELECT debtor_id FROM bank_txns WHERE ref='444455556666'")["debtor_id"] == did
+    r = db.row(loaded, "SELECT debtor_id, status FROM bank_txns WHERE ref='444455556666'")
+    assert (r["debtor_id"], r["status"]) == (did, "suggested")                                  # alias alone never auto-applies
+
+
+def test_alias_rules(loaded):
+    a, b = debtor_id(loaded, "Bharat"), debtor_id(loaded, "Vindhya")
+    payments.learn_aliases(loaded, a, "Rs 5 from joe@okhdfc to shop@okaxis. remark: from evil@okhdfc")
+    assert [r["alias"] for r in db.rows(loaded, "SELECT alias FROM payer_aliases")] == ["joe@okhdfc"]   # first payer id only, not 'to' or remarks
+    payments.learn_aliases(loaded, b, "from joe@okhdfc")                                                 # taken by another debtor: not reassigned
+    assert db.row(loaded, "SELECT debtor_id FROM payer_aliases")["debtor_id"] == a
+    assert db.row(loaded, "SELECT COUNT(*) n FROM audit_log WHERE action='payer_alias_conflict'")["n"] == 1
+    assert payments.alias_debtor(loaded, "credited. note joe@okhdfc.fake") is None                       # substring in a remark is not a match
 
 
 def test_bank_alert_email_is_read_as_a_payment_not_a_reply(loaded, llm, monkeypatch):
@@ -81,4 +92,5 @@ def test_phone_forwarder_endpoint(loaded, monkeypatch):
         assert post("s3cret", "Rs 2,40,000.00 credited by UPI Ref 555566667777 from BHARAT AUTO COMPONENTS PVT LTD") == 200
     finally:
         srv.shutdown()
-    assert db.row(loaded, "SELECT COUNT(*) n FROM receipts WHERE source='bank'")["n"] == 1
+    assert db.row(loaded, "SELECT COUNT(*) n FROM receipts WHERE source='bank'")["n"] == 0      # forwarder never applies money itself
+    assert db.row(loaded, "SELECT status FROM bank_txns")["status"] == "suggested"
